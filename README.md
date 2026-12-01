@@ -10,7 +10,13 @@ network is in and, when that zone is new, sets it and refreshes the bar clock.
   ships that rule).
 
 ```bash
+git clone https://github.com/praxis-dev/omarchy-auto-timezone
+cd omarchy-auto-timezone
 ./install.sh            # install and start
 ./install.sh --remove   # stop and remove
 auto-timezone           # check once, by hand
 ```
+
+## License
+
+MIT
