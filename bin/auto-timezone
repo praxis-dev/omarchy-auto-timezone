@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Keep the system time zone on the zone of the network the machine is on.
+#   auto-timezone           check once
+#   auto-timezone --watch   check now, then after every network change
+#
+# The zone comes from tzupdate (IP geolocation). The clock moves only when the
+# detected zone differs from the one detected last time, so a zone set by hand
+# stays until the machine really moves. Nothing happens while a VPN is up: its
+# exit address says where the VPN is, not where the machine is.
+set -uo pipefail
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/auto-timezone"
+state="$state_dir/detected"
+
+vpn_up() {
+  nmcli -t -f TYPE connection show --active 2>/dev/null | grep -qE '^(vpn|wireguard|tun)$'
+}
+
+check() {
+  vpn_up && return 0
+  local zone current last
+  zone=$(timeout 30 tzupdate -p 2>/dev/null | tail -n 1) || return 0
+  [[ "$zone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)+$ ]] || return 0
+  [[ -e "/usr/share/zoneinfo/$zone" ]] || return 0
+
+  mkdir -p "$state_dir"
+  last=$(cat "$state" 2>/dev/null || true)
+  current=$(timedatectl show -p Timezone --value)
+  printf '%s\n' "$zone" > "$state"
+  [[ "$zone" == "$last" || "$zone" == "$current" ]] && return 0
+
+  sudo -n timedatectl set-timezone "$zone" || return 0
+  omarchy-shell -q omarchy.clock refresh 2>/dev/null || true
+  omarchy-shell -q praxis-dev.meridian refresh 2>/dev/null || true
+  omarchy-notification-send "Time zone: $zone" 2>/dev/null || true
+  echo "time zone $current -> $zone"
+}
+
+if [[ "${1:-}" != "--watch" ]]; then
+  check
+  exit 0
+fi
+
+check
+nmcli monitor | while read -r line; do
+  case "$line" in
+    *"Connectivity is now 'full'"*|*": connected")
+      sleep 5
+      # Drop the burst of lines one reconnect produces.
+      while read -r -t 1 _; do :; done
+      check
+      ;;
+  esac
+done
